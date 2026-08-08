@@ -303,3 +303,10 @@ python -m pytest -q      # 38 tests, no database required
 ```
 
 MIT licensed.
+
+## Further reading
+
+**[Your prompt says it can't set a due date. Your grant says it can.](docs/your-grant-says-it-can.md)**
+— the incident this tool came out of, the one query that would have caught it, and
+the four other ways a "cannot" leaks in Postgres. Every SQL snippet in it runs
+without installing anything.
