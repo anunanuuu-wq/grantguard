@@ -1,0 +1,24 @@
+# The declared intent for the fixture role. Checked against widened.sql this must
+# FAIL; after the grant is narrowed back to (status) it must PASS. CI asserts both
+# directions, because a gate that only ever fails is indistinguishable from one
+# that is broken.
+version: 1
+schemas: [public]
+
+roles:
+  agent:
+    description: Fixture agent — may move a status, nothing else
+    attributes:
+      superuser: false
+      bypassrls: false
+      inherit: false
+    tables:
+      public.tasks:
+        select: true
+        update: [status]
+        insert: false
+        delete: false
+    never_writable:
+      - public.tasks.assigned_to
+      - public.tasks.due_date
+    allow_undeclared: false

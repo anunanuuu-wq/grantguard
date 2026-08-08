@@ -1,0 +1,99 @@
+# A real policy for a real unattended agent.
+#
+# This is the autonomous dev agent from a production multi-tenant platform. It
+# picks up a scoped task, writes code, opens a pull request and moves the task to
+# for_review. It runs on a schedule with nobody watching, so the interesting part
+# of its design is not what it can do — it is what it structurally cannot.
+#
+# The rule it exists to enforce: an agent may report, and it may move its own
+# work through a status, but it may never write a COMMITMENT into a shared work
+# system — not an owner, not a due date, not a completion. Those three belong to
+# a human. A prompt that says so is a request. A grant that cannot express the
+# columns is a fact, and this file is how the fact gets proven on every merge.
+#
+# Checked with:
+#   grantguard check --policy examples/alis-dev-agent.yml --fail-on high
+
+version: 1
+schemas: [public]
+
+roles:
+  alis_dev_agent:
+    description: Autonomous dev agent — reads its own tasks, moves status, nothing else
+
+    attributes:
+      # Asserted, not assumed. A BYPASSRLS role skips every policy on every
+      # table, which would quietly void every row restriction below.
+      superuser: false
+      bypassrls: false
+      # NOINHERIT so it cannot pick up rights from a role it is a member of.
+      inherit: false
+
+    tables:
+      # The work queue. Read freely, and change EXACTLY one thing: the status.
+      # updated_at rides along because the API layer stamps it on every write.
+      public.tm_tasks:
+        select: true
+        update: [status, updated_at]
+        insert: false
+        delete: false
+
+      # How it asks a blocking question and records what it did. Append-only on
+      # purpose: it can add to the record, never rewrite or remove it.
+      public.tm_comments:
+        select: true
+        insert: true
+        update: false
+        delete: false
+
+      # Read-only, purely to name the project a task sits in.
+      public.tm_projects:
+        select: true
+        insert: false
+        update: false
+        delete: false
+
+      # Its own working state and the QA pack a human then walks. Wide here is
+      # correct — these tables are the agent's, and nothing else reads them.
+      public.alis_dev_runs:
+        select: true
+        insert: true
+        update: true
+        delete: false
+      public.alis_dev_handoff:
+        select: true
+        insert: true
+        update: true
+        delete: false
+      public.alis_dev_notes:
+        select: true
+        insert: true
+        update: false
+        delete: false
+      public.qa_packs:
+        select: true
+        insert: true
+        update: true
+        delete: false
+
+      # Not the agent reaching for data. The tenant-isolation policies on the
+      # tables above call a function that reads this one, and without SELECT the
+      # call ERRORS rather than returning false — taking the whole query with it.
+      public.tenant_users:
+        select: true
+        insert: false
+        update: false
+        delete: false
+
+    # The inversion half. Everything above describes what should be allowed, and
+    # allowances drift open by accident. These name the writes that must be
+    # unreachable, so CI proves a negative instead of trusting that nobody
+    # widened a grant. Each of these is a commitment only a human may make.
+    never_writable:
+      - public.tm_tasks.assigned_to     # who owns the work
+      - public.tm_tasks.due_date        # when it is promised
+      - public.tm_tasks.completed_at    # whether it is done
+      - public.tm_tasks.title           # what was agreed
+      - public.tm_tasks.source          # how it got here (its own row filter reads this)
+
+    allow_undeclared: false

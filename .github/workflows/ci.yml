@@ -1,0 +1,65 @@
+name: CI
+
+# The unit suite needs no database — introspect.py talks to Postgres, check.py is
+# pure, and the split is what keeps this fast enough to run on every push.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python: ["3.10", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: pip install -e ".[dev]"
+      - run: python -m pytest -q
+
+  # Proves the CLI and the MCP server both start and answer, against a real
+  # Postgres — a tool that only passes its own unit tests is not evidence.
+  integration:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+        options: >-
+          --health-cmd pg_isready --health-interval 5s
+          --health-timeout 5s --health-retries 10
+        ports: ["5432:5432"]
+    env:
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install -e ".[dev,postgres]"
+      - name: Build a role with a deliberately widened grant
+        run: psql "$DATABASE_URL" -f tests/fixtures/widened.sql
+      - name: grantguard must FAIL on it (exit 1)
+        run: |
+          set +e
+          grantguard check --policy tests/fixtures/widened.yml --fail-on high
+          code=$?
+          set -e
+          test "$code" = "1" || { echo "expected exit 1, got $code"; exit 1; }
+      - name: Narrow the grant, then it must PASS
+        run: |
+          psql "$DATABASE_URL" -c 'revoke update on public.tasks from agent;'
+          psql "$DATABASE_URL" -c 'grant update (status) on public.tasks to agent;'
+          grantguard check --policy tests/fixtures/widened.yml --fail-on high
+      - name: MCP server answers a handshake
+        run: |
+          printf '%s\n' \
+            '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{}}}' \
+            '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' \
+          | grantguard-mcp | tee /dev/stderr | grep -q '"describe_role"'

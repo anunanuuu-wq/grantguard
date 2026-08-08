@@ -1,0 +1,52 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "grantguard"
+version = "0.1.0"
+description = "Prove a Postgres role cannot perform the writes it is not allowed to perform."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "Okeanu Kama" }]
+keywords = [
+  "postgres", "postgresql", "least-privilege", "row-level-security", "rls",
+  "supabase", "mcp", "ai-agents", "governance", "audit", "ci",
+]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Environment :: Console",
+  "Intended Audience :: Developers",
+  "Intended Audience :: System Administrators",
+  "License :: OSI Approved :: MIT License",
+  "Programming Language :: Python :: 3 :: Only",
+  "Topic :: Database",
+  "Topic :: Security",
+  "Topic :: Software Development :: Quality Assurance",
+]
+
+# Deliberately tiny. The MCP server speaks JSON-RPC over stdio directly rather
+# than pulling a framework, so installing this to audit a database does not drag
+# in pydantic, anyio and httpx. PyYAML is the one dependency, and policy files
+# parse as JSON without it.
+dependencies = ["PyYAML>=6.0"]
+
+[project.optional-dependencies]
+# Only needed for --dsn. The Supabase backend is standard library.
+postgres = ["psycopg[binary]>=3.1"]
+dev = ["pytest>=7"]
+
+[project.scripts]
+grantguard = "grantguard.cli:main"
+grantguard-mcp = "grantguard.mcp_server:main"
+
+[project.urls]
+Homepage = "https://github.com/anunanuuu-wq/grantguard"
+Issues = "https://github.com/anunanuuu-wq/grantguard/issues"
+
+[tool.setuptools.packages.find]
+include = ["grantguard*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
