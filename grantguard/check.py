@@ -70,18 +70,42 @@ def _check_attributes(role: RoleAttrs, rule: RoleRule) -> list[Finding]:
 
     if role.ignores_rls:
         why = "SUPERUSER" if role.superuser else "BYPASSRLS"
+        # An acknowledged BYPASSRLS is downgraded to advisory rather than dropped.
+        #
+        # It is sometimes the right call: a read-only role with SELECT but no
+        # policy does not get an error from an RLS-enabled table, it gets ZERO
+        # ROWS, silently — so a reporting role can legitimately need BYPASSRLS to
+        # read at all, while holding no write anywhere.
+        #
+        # It stays critical when the file does NOT say so, because the common case
+        # is nobody realising. But a gate that cannot be satisfied gets waived with
+        # --fail-on and then ignored, which costs you every other check in the file.
+        # Saying `bypassrls: true` out loud in a reviewed policy is the difference
+        # between a decision and an accident.
+        acknowledged = (
+            rule.attributes.get("bypassrls") is True and not role.superuser
+        ) or rule.attributes.get("superuser") is True
         out.append(
             Finding(
                 code="ROLE_IGNORES_RLS",
-                severity="critical",
+                severity="advisory" if acknowledged else "critical",
                 target=role.name,
                 detail=(
                     f"{why} — every row-level policy on every table is skipped for "
                     "this role, so any reasoning that a policy limits it to its own "
                     "rows does not hold"
+                    + (
+                        ". Declared in the policy file, so this is a recorded "
+                        "decision rather than a finding — the write grants below "
+                        "are what bounds this role"
+                        if acknowledged
+                        else ""
+                    )
                 ),
                 evidence=f"pg_roles: superuser={role.superuser} bypassrls={role.bypassrls}",
-                fix=f"alter role {role.name} nobypassrls nosuperuser",
+                fix=None
+                if acknowledged
+                else f"alter role {role.name} nobypassrls nosuperuser",
             )
         )
 
@@ -302,7 +326,11 @@ def _check_rls(snap: Snapshot, rule: RoleRule) -> list[Finding]:
                     fix=f"alter table {qname} enable row level security",
                 )
             )
-        elif not pols:
+        elif not pols and not snap.role.ignores_rls:
+            # Guarded on ignores_rls because for a BYPASSRLS role the claim would be
+            # simply false: it sees EVERY row precisely because no policy applies to
+            # it. Reporting "sees zero rows" there sends someone to write a policy
+            # that will never be consulted.
             out.append(
                 Finding(
                     code="NO_POLICY",

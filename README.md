@@ -166,7 +166,7 @@ Twelve rules, ordered by the failure each one catches:
 
 | Code | Severity | Catches |
 |---|---|---|
-| `ROLE_IGNORES_RLS` | critical | `SUPERUSER`/`BYPASSRLS` — every policy on every table is skipped, so "the policy limits it to its own rows" is false |
+| `ROLE_IGNORES_RLS` | critical<br>(advisory if declared) | `SUPERUSER`/`BYPASSRLS` — every policy on every table is skipped, so "the policy limits it to its own rows" is false |
 | `NEVER_WRITABLE` | critical | a write declared impossible is reachable, and by which path |
 | `TABLE_WIDE_GRANT` | critical | a column list was declared; a table-wide grant is in force |
 | `ROLE_ATTR` | critical/high | an asserted role attribute does not match |
@@ -177,10 +177,21 @@ Twelve rules, ordered by the failure each one catches:
 | `OWNER_BYPASSES_RLS` | high | the role owns the table, and an owner is exempt from its own policies unless RLS is `FORCE`d |
 | `RLS_DISABLED` | high | row security off, so existing policies are inert |
 | `MISSING_VERB` / `MISSING_COLUMNS` | medium | declared but not granted — a dead policy that fails as a flat 403 |
-| `NO_POLICY` | medium | granted, RLS on, no policy names it: sees zero rows. Fails closed, reads as broken |
+| `NO_POLICY` | medium | granted, RLS on, no policy names it: sees zero rows. Fails closed, reads as broken. Never reported for a role that bypasses RLS, where the claim would be false |
 | `TRIGGER_ONLY` | advisory | a "cannot" that rests on a trigger rather than a privilege — drop the trigger and the write returns with no visible change to the grant |
 
 Every finding carries the catalog fact it came from and a `fix:` you can paste.
+
+**A declared `bypassrls: true` downgrades `ROLE_IGNORES_RLS` to advisory**, and this
+matters more than it looks. `BYPASSRLS` is sometimes correct: a read-only reporting
+role with `SELECT` and no policy does not get an error from an RLS-enabled table, it
+gets **zero rows, silently** — so it can genuinely need `BYPASSRLS` to read at all
+while holding no write anywhere. It stays critical when the file does not say so,
+because the common case is nobody realising. But a gate that cannot be satisfied
+gets waived with `--fail-on` and then ignored, taking every other check with it.
+Saying it out loud in a reviewed policy is the difference between a decision and an
+accident.
+
 
 ---
 

@@ -368,3 +368,62 @@ def test_pg_array_never_returns_characters():
     """The regression that made this function exist: tuple('{agent}') is 7 chars,
     so every role comparison failed while the run looked completely healthy."""
     assert pg_array("{alis_dev_agent}") == ("alis_dev_agent",)
+
+
+# ── acknowledged BYPASSRLS ───────────────────────────────────────────────────
+
+ACK_BYPASS = """
+version: 1
+roles:
+  agent:
+    attributes:
+      bypassrls: true
+    tables:
+      public.tm_tasks:
+        select: true
+    allow_undeclared: true
+"""
+
+
+def test_declared_bypassrls_is_advisory_not_critical():
+    """A gate that cannot be satisfied gets waived with --fail-on and then ignored,
+    taking every other check in the file with it. Saying it out loud in a reviewed
+    policy is the difference between a decision and an accident."""
+    s = snap(grants=[Grant("public", "tm_tasks", "SELECT", True)], r=role(bypassrls=True))
+    found = check_role(s, rule(ACK_BYPASS))
+    f = next(x for x in found if x.code == "ROLE_IGNORES_RLS")
+    assert f.severity == "advisory"
+    assert f.fix is None
+    assert "recorded decision" in f.detail
+    # and it must not fail a --fail-on high gate
+    assert not [x for x in found if x.severity in ("critical", "high")]
+
+
+def test_undeclared_bypassrls_stays_critical():
+    s = snap(grants=[Grant("public", "tm_tasks", "SELECT", True)], r=role(bypassrls=True))
+    plain = rule(ACK_BYPASS.replace("      bypassrls: true", "      bypassrls: false"))
+    f = next(x for x in check_role(s, plain) if x.code == "ROLE_IGNORES_RLS")
+    assert f.severity == "critical" and f.fix
+
+
+def test_superuser_is_never_quietly_excused_by_a_bypassrls_declaration():
+    """Declaring bypassrls does not acknowledge SUPERUSER — a different, larger claim."""
+    s = snap(grants=[Grant("public", "tm_tasks", "SELECT", True)], r=role(superuser=True))
+    f = next(x for x in check_role(s, rule(ACK_BYPASS)) if x.code == "ROLE_IGNORES_RLS")
+    assert f.severity == "critical"
+
+
+def test_no_policy_is_not_reported_for_a_role_that_bypasses_rls():
+    """For a BYPASSRLS role the claim is false: it sees every row BECAUSE no policy
+    applies. Reporting it sends someone to write a policy nothing will consult."""
+    s = snap(
+        grants=[Grant("public", "tm_tasks", "SELECT", True)],
+        policies=[],
+        r=role(bypassrls=True),
+    )
+    assert "NO_POLICY" not in codes(check_role(s, rule(ACK_BYPASS)))
+
+
+def test_no_policy_is_still_reported_for_an_ordinary_role():
+    s = snap(grants=[Grant("public", "tm_tasks", "SELECT", True)], policies=[])
+    assert "NO_POLICY" in codes(check_role(s, rule(ACK_BYPASS.replace("bypassrls: true", "bypassrls: false"))))
